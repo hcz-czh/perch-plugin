@@ -366,8 +366,12 @@ export function signInMethods() {
 // Password login shares the host commit path with QR login. Keep the form
 // short: phone numbers default to +86, email addresses use the legacy login
 // route. Neither the account nor the password is written to plugin storage.
+const ACCOUNT_LOGIN_RISK = "网易云拦截了本次登录（-460），密码尚未校验，无法判断是否正确。请稍后再试，或改用二维码登录。";
 const ACCOUNT_LOGIN_ERRORS = {
   400: "账号格式不正确，请检查手机号或邮箱。",
+  405: "网易云暂时限制了登录请求，请稍后再试。",
+  460: ACCOUNT_LOGIN_RISK,
+  "-460": ACCOUNT_LOGIN_RISK,
   501: "该账号不存在，或尚未开通网易云音乐。",
   502: "账号或密码错误。",
 };
@@ -387,7 +391,7 @@ async function accountSignIn(account, password) {
   const data = await eapi(email ? "/api/login" : "/api/login/cellphone", email
     ? { username: value, password: key, rememberLogin: "true" }
     : { phone, countrycode: "86", password: key, rememberLogin: "true" },
-    { session: pending, codes: [200, 400, 501, 502] });
+    { session: pending, codes: [200, 400, 405, 460, -460, 501, 502] });
   const code = Number(data.code);
   if (code !== 200) throw new Error(ACCOUNT_LOGIN_ERRORS[code] || `网易云音乐登录未完成（${code}），请改用二维码登录。`);
   if (!pending.cookies.MUSIC_U) throw new Error("网易云未返回有效会话，请重试或改用二维码登录。");
