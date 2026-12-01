@@ -6,9 +6,9 @@
 
 | 目录 | 插件 ID | 版本 | 来源与许可 | 分发方式 |
 | --- | --- | --- | --- | --- |
-| `netease/` | `netease` | 0.1.13 | 改编自 `sogud/mygo-music-netease`，AGPL-3.0 | 随 App 内置 |
+| `netease/` | `netease` | 0.1.14 | 改编自 `sogud/mygo-music-netease`，AGPL-3.0 | 随 App 内置 |
 | `subsonic/` | `subsonic` | 0.1.10 | 改编自 `TexasOct/mygo-subsonic`，AGPL-3.0 | 随 App 内置 |
-| `bilibili/` | `bilibili` | 0.4.2 | 改编自 `GentleM4dman/mygo-music-bilibili`，MIT | 随 App 内置 |
+| `bilibili/` | `bilibili` | 0.4.3 | 改编自 `GentleM4dman/mygo-music-bilibili`，MIT | 随 App 内置 |
 | `lx-support/` | `lx-support` | 0.2.0 | 本项目维护；曲库模块部分改编自 `lx-music-mobile`，Apache-2.0 | 随 App 内置 |
 | `demo/` | `demo` | 1.0.0 | 移植自 `mygo-music-mac` 示例插件，AGPL-3.0 | 仅 DEBUG 测试夹具 |
 
@@ -23,15 +23,17 @@
 
 ## 与 App 同步
 
-App 当前从自身 `MyGoMusic/Assets/BundledPlugins` 读取内置插件，`MyGoMusic/Assets/BundledSources.json` 记录来源仓库与固定版本。本仓库建立后，同步流程尚待接入：
+App 从自身 `MyGoMusic/Assets/BundledPlugins` 读取内置插件，`MyGoMusic/Assets/BundledSources.json` 记录来源仓库、目录与固定版本。在 App 仓库运行 `./scripts/sync-plugins.sh`（或设置 `PERCH_PLUGIN_DIR` 指向本仓库）即可：
 
-1. 在本仓库修改并递增版本，提交、打 tag。
-2. 把插件目录同步到 App 的 `Assets/BundledPlugins`，更新 `BundledSources.json` 的来源与版本。
+1. 把各插件目录复制到 `Assets/BundledPlugins`，删除已移除的多余文件。
+2. 在 `BundledSources.json` 写入 `repo`、`path` 与当前提交。
 3. 在 App 内重新构建并运行插件与播放回归。
+
+修改插件后递增 `plugin.json` 的 `version`，否则已安装设备不会刷新。
 
 ## 安装与发布
 
-App 目前的安装器按「一个仓库对应一个插件包」工作：读取仓库的最新 release（zip asset 或源码包），并要求包内只有一个 `plugin.json`。从本仓库的单个插件目录安装需要先给安装器增加子目录或按插件名匹配 release 的支持，尚未实现。在此之前，非内置插件仍需单独的仓库或本地 zip 导入。
+App 的安装器已支持记录「仓库 + 插件目录」（`.ios-origin.json` 的 `repo`、`path`）：安装与更新时取仓库 HEAD 归档，只读取该目录下的 `plugin.json`。该支持随下一个 App 构建发布；在此之前，非内置插件仍需单独的仓库或本地 zip 导入。
 
 ## 许可
 

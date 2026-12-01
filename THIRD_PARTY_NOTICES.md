@@ -7,7 +7,7 @@
 - 上游：`sogud/mygo-music-netease`，固定修订 `a002c95af3dd5036b329a328a817799ca061b6f6`
 - 原始来源：`egoist/mygo-cloudmusic`
 - 许可：AGPL-3.0，见 `netease/LICENSE`
-- 本项目修改：增加二维码与账号登录（`signInMethods`、`signIn` 的 `method` 参数）、评论字段（头像、地点、引用回复），版本提升至 `0.1.13`
+- 本项目修改：增加二维码与账号登录（`signInMethods`、`signIn` 的 `method` 参数）、评论字段（头像、地点、引用回复），并把 -601 登录回退、扫码超时恢复与 -460 播放回退合入源码，版本 `0.1.14`
 - 说明：`index.js` 中的 EAPI 协议密钥是客户端共用常量，不是用户凭据；账号密码不写入插件存储
 
 ## subsonic
@@ -20,7 +20,7 @@
 
 - 上游：`GentleM4dman/mygo-music-bilibili`，固定修订 `43d15cca5f2eb3616bb7718a752b8e240b6c5cc5`
 - 许可：MIT，见 `bilibili/LICENSE`
-- 本项目修改：无源码改动；App 侧在加载时把识别到的 ffmpeg 转 WAV 调用改写为原生 M4A／HE-AAC 播放，插件声明版本仍为 `0.4.2`
+- 本项目修改：`stream` 直接返回 M4A 地址并内置分 P 读取入口，移除 ffmpeg 转 WAV 调用，版本 `0.4.3`
 
 ## demo
 
