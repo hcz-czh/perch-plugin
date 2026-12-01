@@ -171,7 +171,7 @@ async function request(path, params = {}, options = {}) {
     if (cookie) headers.Cookie = cookie;
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), options._iosTimeout || 12000);
   init.signal = controller.signal;
   let response, body;
   try {
@@ -179,7 +179,7 @@ async function request(path, params = {}, options = {}) {
     if (!response.ok) throw new Error(`网易云请求失败（HTTP ${response.status}）`);
     body = await response.json();
   } catch (error) {
-    if (controller.signal.aborted) throw new Error("网易云请求超时，请稍后重试");
+    if (controller.signal.aborted) throw fail("timeout", "网易云请求超时，请稍后重试");
     // Never put response bodies, request headers or login cookies in errors.
     if (response && !response.ok) throw error;
     if (response) throw new Error("网易云返回的响应无法解析，请稍后重试");
@@ -325,7 +325,7 @@ async function songDetails(ids, originals = [], options = {}) {
 }
 
 async function profileFor(activeSession) {
-  const data = await request("/api/nuser/account/get", {}, { session: activeSession });
+  const data = await _iosNeteaseLoginRequest("/api/nuser/account/get", {}, { session: activeSession }, false);
   const profile = activeSession.cookies.MUSIC_U ? data.profile : null;
   return profile ? { id: String(profile.userId), name: profile.nickname, imageUrl: artworkURL(profile.avatarUrl) } : null;
 }
@@ -412,7 +412,7 @@ export async function signIn({ method = "qr", account = "", password = "" } = {}
   const startedEpoch = ++epoch;
   const pending = { cookies: {}, profile: null };
   host.signInPrompt({ text: "正在生成网易云音乐登录二维码…" });
-  const key = await eapi("/api/login/qrcode/unikey", { type: 3 }, { session: pending });
+  const key = await _iosNeteaseLoginRequest("/api/login/qrcode/unikey", { type: 3 }, { session: pending });
   if (!key.unikey) throw new Error("网易云未返回登录二维码，请稍后重试");
   const qr = `${SITE}/login?codekey=${encodeURIComponent(key.unikey)}`;
   host.signInPrompt({ qr, text: "请用网易云音乐手机 App 扫码，并在手机上确认登录" });
@@ -420,8 +420,8 @@ export async function signIn({ method = "qr", account = "", password = "" } = {}
   while (Date.now() < deadline && startedEpoch === epoch) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     if (startedEpoch !== epoch) break;
-    const result = await eapi("/api/login/qrcode/client/login", { key: key.unikey, type: 3 }, {
-      session: pending, codes: [800, 801, 802, 803],
+    const result = await _iosNeteaseLoginRequest("/api/login/qrcode/client/login", { key: key.unikey, type: 3 }, {
+      session: pending, codes: [800, 801, 802, 803], loginQR: qr, loginDeadline: deadline,
     });
     if (result.code === 800) throw new Error("二维码已过期，请重新点击登录");
     if (result.code === 802) host.signInPrompt({ qr, text: "已扫码，请在手机上确认登录" });
@@ -955,10 +955,13 @@ export async function stream({ id, quality = "high" }) {
   if (!id) throw fail("unavailable", "该播客节目没有可播放的音频");
   const generation = epoch;
   const key = `${generation}:${id}:${quality}`;
-  if (pendingStreams.has(key)) return pendingStreams.get(key);
-  const pending = loadStream(id, quality, generation);
+  const pending = pendingStreams.get(key) || loadStream(id, quality, generation);
   pendingStreams.set(key, pending);
-  try { return await pending; }
+  try {
+    const result = await pending;
+    if (generation !== epoch) throw new Error("账号状态已改变，请重试");
+    return result;
+  }
   finally { if (pendingStreams.get(key) === pending) pendingStreams.delete(key); }
 }
 
@@ -968,9 +971,9 @@ async function loadStream(id, quality, generation) {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (generation !== epoch) throw new Error("账号状态已改变，请重试");
     try {
-      data = await eapi("/api/song/enhance/player/url/v1", {
+      data = await _iosNeteasePlaybackURL({
         ids: JSON.stringify([Number(id)]), level, encodeType: level === "lossless" ? "flac" : "mp3",
-      });
+      }, attempt);
       break;
     } catch (error) {
       if (![460, -460].includes(error.neteaseCode)) throw error;
@@ -979,9 +982,7 @@ async function loadStream(id, quality, generation) {
         refused.neteaseCode = error.neteaseCode;
         throw refused;
       }
-      // One delayed retry of this read only, with the same device/account and
-      // quality. Never retry account mutations or turn permission failures
-      // into a different source, a preview, or a lower-quality success.
+      // Retry only a refused playback read via the same-account web endpoint.
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
   }
@@ -1144,4 +1145,58 @@ export async function stationNext({ id }) {
     }
   }
   return (await songDetails(songs.map(song => song.id), songs)).map(toTrack);
+}
+
+// QR login and profile reads retry once through the same-account web endpoint
+// when the desktop API answers -601. Only the QR check is retried on a network
+// timeout, and it keeps its original key, cookies and deadline.
+const _iosNeteaseWebLogins = new WeakSet();
+async function _iosNeteaseLoginRequest(path, params, options, encrypted = true) {
+  const polling = path.endsWith("client/login");
+  const phase = path.endsWith("unikey") ? "生成二维码" : polling ? "检查扫码状态" : "读取登录账号";
+  const generation = epoch;
+  const read = async web => {
+    if (generation !== epoch) throw new Error("账号状态已改变，请重试");
+    const remaining = polling ? options.loginDeadline - Date.now() : 12000;
+    if (remaining <= 0) throw new Error("二维码登录已超时，请重新点击登录");
+    const settings = {...options,_iosTimeout:Math.min(polling ? 30000 : 12000,remaining)};
+    const result = web
+      ? await request(path, {}, {...settings,form:new URLSearchParams({...params,csrf_token:options.session.cookies.__csrf || ""}).toString()})
+      : await (encrypted ? eapi : request)(path, params, {...settings,codes:[...(options.codes || [200]),-601]});
+    if (generation !== epoch) throw new Error("账号状态已改变，请重试");
+    return result;
+  };
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (_iosNeteaseWebLogins.has(options.session)) return await read(true);
+        const result = await read(false);
+        if (Number(result.code) !== -601) return result;
+        _iosNeteaseWebLogins.add(options.session);
+        return await read(true);
+      } catch (error) {
+        if (generation !== epoch) throw new Error("账号状态已改变，请重试");
+        // Only a timed-out QR check is retried; preserve its key, cookies and expiry.
+        if (!polling || error.code !== "timeout" || attempt >= 2 || Date.now() >= options.loginDeadline) throw error;
+        _iosNeteaseWebLogins.add(options.session);
+        host.signInPrompt({qr:options.loginQR,text:"登录确认响应较慢，正在继续检查，请勿重新扫码…"});
+        await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    }
+  } catch (error) {
+    const failure = new Error(`网易云${phase}未完成：${error.message}`);
+    failure.code = error.code;
+    throw failure;
+  }
+}
+
+// A -460/-460 refusal is retried once through the same-account web endpoint,
+// keeping device, song ID and quality. Permission failures are not retried.
+async function _iosNeteasePlaybackURL(params, attempt) {
+  const activeSession = currentSession();
+  const options = {session:activeSession,keepSession:true};
+  const path = "/api/song/enhance/player/url/v1";
+  if (attempt === 0) return eapi(path, params, options);
+  const form = new URLSearchParams({...params,csrf_token:activeSession.cookies.__csrf || ""}).toString();
+  return request(path, {}, {...options,form});
 }

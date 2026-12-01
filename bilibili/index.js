@@ -1436,7 +1436,7 @@ export async function stream({ id, quality }) {
   let lastError;
   for (const url of audio.urls.slice(0, MIRRORS)) {
     try {
-      return { url: await serve(url), type: "wav", quality: tier, bitRate: audio.bandwidth };
+      return { url, type: "m4a", quality: tier, bitRate: audio.bandwidth, headers };
     } catch (e) {
       if (e.code === "setup" || e.code === "noFFmpeg" || e.code === "brokenFFmpeg") throw e;
       lastError = e;
@@ -1444,4 +1444,18 @@ export async function stream({ id, quality }) {
     }
   }
   throw lastError;
+}
+
+export async function _iosPlaybackParts({ id }) {
+  if (typeof locate === 'function' && typeof partsOf === 'function') {
+    const where = await locate(id);
+    const pages = (where.view.pages || []).slice(0, 500);
+    return { tracks: partsOf(where.view), index: pages.findIndex(p => String(p.cid) === String(where.cid)) };
+  }
+  const readAlbum = typeof getAlbum === 'function' ? getAlbum : typeof album === 'function' ? album : null;
+  if (!readAlbum) return {tracks:[],index:-1};
+  const video = String(id).split('|')[0];
+  const result = await readAlbum({id:video});
+  const tracks = (result.tracks || []).filter(t => String(t.id).split('|')[0] === video).slice(0,500);
+  return {tracks,index:tracks.findIndex(t => String(t.id) === String(id))};
 }
