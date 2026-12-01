@@ -1,0 +1,10 @@
+{
+  "id": "lx-support",
+  "name": "洛雪音源适配",
+  "version": "0.2.0",
+  "lxBridgeVersion": "4",
+  "iosExtension": "lx",
+  "main": "index.js",
+  "description": "提供洛雪音源导入、渠道搜索、排行榜与歌单浏览。脚本独立运行，不共享其他插件账号。",
+  "permissions": { "network": [] }
+}

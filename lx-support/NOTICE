@@ -1,0 +1,13 @@
+LX channel metadata adaptation
+
+Portions of lx-catalog.js are adapted from musicSdk in LX Music Mobile:
+https://github.com/lyswhut/lx-music-mobile
+Reference revision: 0669d1b6d419967822ff52ec06e50b9613bfd136 (v1.9.2)
+Copyright LX Music contributors. Licensed under Apache License 2.0.
+
+Changes: independent JavaScriptCore host adapter; normalized track records;
+read-only leaderboard and playlist adapters; no React Native or account
+integration; bounded requests and native UI.
+
+This plugin does not bundle any third-party custom audio-source script.
+Imported scripts remain the user's separately trusted code.

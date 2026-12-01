@@ -1,0 +1,10 @@
+Demo plugin
+
+Ported from the demo plugin in the mygo-music-mac project (examples/demo-plugin).
+Reference revision: 298c88a
+
+Copyright the mygo-music-mac contributors. Licensed under AGPL-3.0.
+See the AGPL-3.0 license distributed with mygo-music-mac.
+
+Changes: stream returns a sandbox-generated WAV instead of bundling audio.
+Bundled only as a DEBUG test fixture; not shipped in Release.
