@@ -360,6 +360,7 @@ export function signInMethods() {
   return [
     { id: "qr", name: "二维码登录", detail: "用网易云音乐手机 App 扫码" },
     { id: "account", name: "账号登录", detail: "手机号或邮箱与密码" },
+    { id: "web", name: "网页登录", detail: "在网易云网页完成登录，自动获取会话" },
   ];
 }
 
@@ -411,8 +412,41 @@ async function accountSignIn(account, password) {
   return pending.profile;
 }
 
+// The official web login page handles captcha and risky networks itself. The
+// host returns the granted cookies; the account still has to be readable.
+async function webSignIn() {
+  const startedEpoch = ++epoch;
+  const pending = { cookies: {}, profile: null };
+  const result = await host.webSignIn({
+    url: "https://music.163.com/st/login/",
+    cookiesOf: SITE,
+    until: ["MUSIC_U"],
+    userAgent: UA,
+  });
+  for (const part of String(result.cookie || "").split(";")) {
+    const at = part.indexOf("=");
+    if (at < 1) continue;
+    const name = part.slice(0, at).trim();
+    if (COOKIE_NAMES.includes(name)) pending.cookies[name] = part.slice(at + 1).trim();
+  }
+  if (!pending.cookies.MUSIC_U) throw new Error("网页登录没有返回有效会话，请重新登录。");
+  pending.profile = await profileFor(pending);
+  if (!pending.profile) throw new Error("无法读取已登录账号，请重试或改用二维码登录。");
+  if (startedEpoch !== epoch) throw new Error("登录已取消，请重试。");
+  session = pending;
+  epoch++;
+  pendingStreams.clear();
+  heartState = null;
+  pendingHeart = null;
+  profileCheckedAt = Date.now();
+  likedCache = null;
+  persistSession();
+  return pending.profile;
+}
+
 export async function signIn({ method = "qr", account = "", password = "" } = {}) {
   if (method === "account") return accountSignIn(account, password);
+  if (method === "web") return webSignIn();
   const startedEpoch = ++epoch;
   const pending = { cookies: {}, profile: null };
   host.signInPrompt({ text: "正在生成网易云音乐登录二维码…" });

@@ -6,7 +6,7 @@
 
 | 目录 | 插件 ID | 版本 | 来源与许可 | 分发方式 |
 | --- | --- | --- | --- | --- |
-| `netease/` | `netease` | 0.1.15 | 改编自 `sogud/mygo-music-netease`，AGPL-3.0 | 随 App 内置 |
+| `netease/` | `netease` | 0.1.16 | 改编自 `sogud/mygo-music-netease`，AGPL-3.0 | 随 App 内置 |
 | `subsonic/` | `subsonic` | 0.1.11 | 改编自 `TexasOct/mygo-subsonic`，AGPL-3.0 | 随 App 内置 |
 | `bilibili/` | `bilibili` | 0.4.3 | 改编自 `GentleM4dman/mygo-music-bilibili`，MIT | 随 App 内置 |
 | `lx-support/` | `lx-support` | 0.2.1 | 本项目维护；曲库模块部分改编自 `lx-music-mobile`，Apache-2.0 | 随 App 内置 |
