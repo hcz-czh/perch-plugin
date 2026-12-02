@@ -359,94 +359,10 @@ async function requireAccount() {
 export function signInMethods() {
   return [
     { id: "qr", name: "二维码登录", detail: "用网易云音乐手机 App 扫码" },
-    { id: "account", name: "账号登录", detail: "手机号或邮箱与密码" },
-    { id: "web", name: "网页登录", detail: "在网易云网页完成登录，自动获取会话" },
   ];
 }
 
-// Password login shares the host commit path with QR login. Keep the form
-// short: phone numbers default to +86, email addresses use the legacy login
-// route. Neither the account nor the password is written to plugin storage.
-const ACCOUNT_LOGIN_RISK = "网易云拦截了本次登录（-460），密码尚未校验，无法判断是否正确。请稍后再试，或改用二维码登录。";
-const ACCOUNT_LOGIN_ERRORS = {
-  400: "账号格式不正确，请检查手机号或邮箱。",
-  405: "网易云暂时限制了登录请求，请稍后再试。",
-  460: ACCOUNT_LOGIN_RISK,
-  "-460": ACCOUNT_LOGIN_RISK,
-  501: "该账号不存在，或尚未开通网易云音乐。",
-  502: "账号或密码错误。",
-};
-
-async function accountSignIn(account, password) {
-  const value = String(account || "").trim();
-  const secret = String(password || "");
-  if (!value) throw new Error("请输入网易云音乐手机号或邮箱。");
-  if (!secret) throw new Error("请输入网易云音乐密码。");
-  const email = value.includes("@");
-  const phone = value.replace(/[^\d]/g, "").replace(/^86(?=\d{10,11}$)/, "");
-  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) throw new Error("请输入有效的邮箱地址。");
-  if (!email && !/^\d{6,15}$/.test(phone)) throw new Error("请输入有效的手机号，或改用邮箱和二维码登录。");
-  const startedEpoch = ++epoch;
-  const pending = { cookies: {}, profile: null };
-  const key = host.crypto.md5(secret);
-  const data = await eapi(email ? "/api/login" : "/api/login/cellphone", email
-    ? { username: value, password: key, rememberLogin: "true" }
-    : { phone, countrycode: "86", password: key, rememberLogin: "true" },
-    { session: pending, codes: [200, 400, 405, 460, -460, 501, 502] });
-  const code = Number(data.code);
-  if (code !== 200) throw new Error(ACCOUNT_LOGIN_ERRORS[code] || `网易云音乐登录未完成（${code}），请改用二维码登录。`);
-  if (!pending.cookies.MUSIC_U) throw new Error("网易云未返回有效会话，请重试或改用二维码登录。");
-  pending.profile = data.profile
-    ? { id: String(data.profile.userId), name: data.profile.nickname, imageUrl: artworkURL(data.profile.avatarUrl) }
-    : await profileFor(pending);
-  if (!pending.profile) throw new Error("无法读取已登录账号，请改用二维码登录。");
-  if (startedEpoch !== epoch) throw new Error("登录已取消，请重试。");
-  session = pending;
-  epoch++;
-  pendingStreams.clear();
-  heartState = null;
-  pendingHeart = null;
-  profileCheckedAt = Date.now();
-  likedCache = null;
-  persistSession();
-  return pending.profile;
-}
-
-// The official web login page handles captcha and risky networks itself. The
-// host returns the granted cookies; the account still has to be readable.
-async function webSignIn() {
-  const startedEpoch = ++epoch;
-  const pending = { cookies: {}, profile: null };
-  const result = await host.webSignIn({
-    url: "https://music.163.com/st/login/",
-    cookiesOf: SITE,
-    until: ["MUSIC_U"],
-    userAgent: UA,
-  });
-  for (const part of String(result.cookie || "").split(";")) {
-    const at = part.indexOf("=");
-    if (at < 1) continue;
-    const name = part.slice(0, at).trim();
-    if (COOKIE_NAMES.includes(name)) pending.cookies[name] = part.slice(at + 1).trim();
-  }
-  if (!pending.cookies.MUSIC_U) throw new Error("网页登录没有返回有效会话，请重新登录。");
-  pending.profile = await profileFor(pending);
-  if (!pending.profile) throw new Error("无法读取已登录账号，请重试或改用二维码登录。");
-  if (startedEpoch !== epoch) throw new Error("登录已取消，请重试。");
-  session = pending;
-  epoch++;
-  pendingStreams.clear();
-  heartState = null;
-  pendingHeart = null;
-  profileCheckedAt = Date.now();
-  likedCache = null;
-  persistSession();
-  return pending.profile;
-}
-
-export async function signIn({ method = "qr", account = "", password = "" } = {}) {
-  if (method === "account") return accountSignIn(account, password);
-  if (method === "web") return webSignIn();
+export async function signIn() {
   const startedEpoch = ++epoch;
   const pending = { cookies: {}, profile: null };
   host.signInPrompt({ text: "正在生成网易云音乐登录二维码…" });
