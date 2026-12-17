@@ -9,7 +9,7 @@
 | `netease/` | `netease` | 0.1.17 | 改编自 `sogud/mygo-music-netease`，AGPL-3.0 | 随 App 内置 |
 | `subsonic/` | `subsonic` | 0.1.11 | 改编自 `TexasOct/mygo-subsonic`，AGPL-3.0 | 随 App 内置 |
 | `bilibili/` | `bilibili` | 0.4.3 | 改编自 `GentleM4dman/mygo-music-bilibili`，MIT | 随 App 内置 |
-| `lx-support/` | `lx-support` | 0.2.1 | 本项目维护；曲库模块部分改编自 `lx-music-mobile`，Apache-2.0 | 随 App 内置 |
+| `lx-support/` | `lx-support` | 0.2.6 | 本项目维护；曲库模块部分改编自 `lx-music-mobile`，Apache-2.0 | 随 App 内置 |
 | `demo/` | `demo` | 1.0.0 | 移植自 `mygo-music-mac` 示例插件，AGPL-3.0 | 仅 DEBUG 测试夹具 |
 
 许可证与固定来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；各插件目录保留原有的 `LICENSE`、`NOTICE`。

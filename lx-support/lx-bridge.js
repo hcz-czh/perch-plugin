@@ -32,7 +32,26 @@ function request(url, rawOptions, rawCallback) {
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),Math.min(60000,Math.max(1,options.timeout||15000)));
   const headers={...options.headers}; let body=options.body;
   if(options.form){body=new URLSearchParams(options.form).toString();headers['Content-Type']='application/x-www-form-urlencoded';}
-  if(options.formData) throw new Error('此版本暂不支持洛雪 multipart/formData 请求');
+  if(options.formData){
+    const boundary=`----MyGoLXBoundary${Date.now().toString(16)}${Math.random().toString(16).slice(2,10)}`;
+    const chunks=[];
+    const enc=new TextEncoder();
+    for(const [k,v] of Object.entries(options.formData)){
+      const safeName=String(k).replace(/["\r\n]/g,'');
+      if(v&&typeof v==='object'&&ArrayBuffer.isView(v)){
+        chunks.push(enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"; filename="file"\r\nContent-Type: application/octet-stream\r\n\r\n`));
+        chunks.push(new Uint8Array(v.buffer,v.byteOffset,v.byteLength));
+        chunks.push(enc.encode('\r\n'));
+      }else{
+        chunks.push(enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${safeName}"\r\n\r\n${String(v??'')}\r\n`));
+      }
+    }
+    chunks.push(enc.encode(`--${boundary}--\r\n`));
+    const total=chunks.reduce((n,c)=>n+c.length,0), out=new Uint8Array(total);
+    let pos=0; for(const c of chunks){out.set(c,pos);pos+=c.length;}
+    body=out;
+    headers['Content-Type']=`multipart/form-data; boundary=${boundary}`;
+  }
   if(body && typeof body==='object' && !ArrayBuffer.isView(body) && !(body instanceof ArrayBuffer)){body=JSON.stringify(body);headers['Content-Type']=headers['Content-Type']||'application/json';}
   let response;
   fetch(String(url),{method:String(options.method||'GET').toUpperCase(),headers,body,signal:controller.signal}).then(async r=>{
@@ -72,14 +91,17 @@ function prepare(metadata) {
       isBuffer(value){return globalThis.Buffer?globalThis.Buffer.isBuffer(value):value instanceof Uint8Array;},
     },crypto:{
       md5:host.crypto.md5,
-      aesEncrypt:(buffer,mode,key,_iv)=>{
-        if(String(mode||'').toLowerCase()!=='ecb')throw new Error('iOS 适配层只支持 AES-ECB');
-        const plain=globalThis.Buffer?globalThis.Buffer.from(buffer).toString('utf8'):new TextDecoder().decode(inputBytes(buffer));
-        const secret=typeof key==='string'?key:(globalThis.Buffer?globalThis.Buffer.from(key).toString('utf8'):new TextDecoder().decode(inputBytes(key)));
-        const hex=host.crypto.aesEcbEncrypt(secret,plain);
+      aesEncrypt:(buffer,mode,key,iv)=>{
+        const normalized=String(mode||'ecb').toLowerCase();
+        const kind=normalized.includes('cbc')?'cbc':(normalized.includes('ecb')?'ecb':'');
+        if(!kind)throw new Error(`iOS 适配层暂不支持 AES 模式：${mode}`);
+        const hex=host.crypto.aesEncrypt(inputBytes(buffer),kind,inputBytes(key),kind==='cbc'?inputBytes(iv):[]);
         return globalThis.Buffer?globalThis.Buffer.from(hex,'hex'):Uint8Array.from(hex.match(/../g)||[],v=>parseInt(v,16));
       },
-      rsaEncrypt:()=>{throw new Error('iOS 适配层不支持 RSA 加密');},
+      rsaEncrypt:(buffer,key,padding='nopadding')=>{
+        const hex=host.crypto.rsaEncrypt(inputBytes(buffer),typeof key==='string'?key:new TextDecoder().decode(inputBytes(key)),padding);
+        return globalThis.Buffer?globalThis.Buffer.from(hex,'hex'):Uint8Array.from(hex.match(/../g)||[],v=>parseInt(v,16));
+      },
       randomBytes:size=>globalThis.Buffer?globalThis.Buffer.from(host.crypto.randomBytes(size)):Uint8Array.from(host.crypto.randomBytes(size))
     }},
   };
@@ -105,7 +127,21 @@ async function action(args,type,quality){
 const api={
   _lxInfo:()=>ready,
   home:async args=>{await channel(args.channel);return {description:`当前渠道：${names[args.channel]}。搜索、排行榜与歌单浏览由 App 自带的曲库适配提供；洛雪模式提供独立界面。喜欢、歌单和最近播放保存在 App 资料库中。`,sections:[{title:'洛雪模式',description:'在设置中开启洛雪模式后，可浏览排行榜和歌单。此脚本只负责解析播放地址，不提供曲库浏览数据。'}]};},
-  search:async args=>{await channel(args.channel);if(args.kind&&args.kind!=='tracks')throw new Error('洛雪渠道当前支持歌曲搜索');return catalog.search(args);},
+  search:async args=>{
+    await channel(args.channel);
+    if(args.kind==='playlists'){
+      const data=await catalog.searchPlaylists(args);
+      return {playlists:(data.playlists||[]).map(p=>({id:p.id,name:p.name,subtitle:p.author||'',image:p.img||''})),more:Boolean(data.more),nextOffset:data.nextOffset||0};
+    }
+    if(args.kind&&args.kind!=='tracks')throw new Error('洛雪渠道当前支持歌曲和歌单搜索');
+    return catalog.search(args);
+  },
+  playlist:async args=>{
+    await channel(args.channel);
+    const data=await catalog.playlistDetail(args);
+    const info=data.playlist||{};
+    return {id:info.id||args.id,name:info.name||'',owner:info.author||'',description:info.description||'',image:info.img||'',trackCount:data.total||0,tracks:data.tracks||[],more:Boolean(data.more),nextOffset:data.nextOffset||0};
+  },
   leaderboards:async args=>{await channel(args.channel);return catalog.leaderboards(args);},
   boardTracks:async args=>{await channel(args.channel);return catalog.boardTracks(args);},
   tags:async args=>{await channel(args.channel);return catalog.tags(args);},

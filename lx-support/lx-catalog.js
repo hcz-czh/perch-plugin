@@ -5,7 +5,37 @@ const e = encodeURIComponent;
 const webUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36';
 
 function decode(text) {
-  return String(text ?? '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/<\/?em>/g, '');
+  return String(text ?? '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, code) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/<\/?em>/g, '');
+}
+function base64UTF8(input) {
+  if (!input) return '';
+  try {
+    const raw = atob(String(input).replace(/\s+/g, ''));
+    const bytes = new Uint8Array(raw.length);
+    for (let index = 0; index < raw.length; index++) bytes[index] = raw.charCodeAt(index);
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return '';
+  }
+}
+function cleanLrc(input) {
+  return decode(input).replace(/\r\n?/g, '\n').trim();
+}
+function cleanTranslation(input) {
+  return cleanLrc(input)
+    .split('\n')
+    .filter(line => !/^\[\d+:\d+(?:\.\d+)?\]\s*\/\/\s*$/.test(line.trim()))
+    .join('\n')
+    .trim();
 }
 function mmss(value) {
   const seconds = Math.max(0, Math.round(Number(value) || 0));
@@ -132,8 +162,14 @@ function kwQualities(minfo) {
   }
   return output;
 }
-function kwRaw(item, fallbackImage) {
-  const image = item.pic || (item.web_albumpic_short ? `https://img4.kuwo.cn/star/albumcover/${item.web_albumpic_short}` : '') || fallbackImage || '';
+function kwImage(url) {
+  const value = String(url || '').trim();
+  if (!value) return '';
+  return value.replace(/^http:\/\//i, 'https://').replace(/\/star\/albumcover\/\d+\//, '/star/albumcover/500/');
+}
+function kwRaw(item) {
+  const shortPath = item.web_albumpic_short ? `https://img4.kuwo.cn/star/albumcover/${item.web_albumpic_short}` : '';
+  const image = kwImage(item.pic || item.albumpic || item.musicPic || shortPath || item.artistPic || '');
   return {
     name: decode(item.name), singer: decode(item.artist || '').replace(/&/g, '、'), source: 'kw',
     songmid: String(item.id || item.MUSICRID || '').replace('MUSIC_', ''),
@@ -196,7 +232,7 @@ async function kwPlaylistDetail(args) {
   const body = await json(`http://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=${e(id)}&pn=${page - 1}&rn=${limit}&encode=utf8&keyset=pl2012&identity=kuwo&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1`);
   if (body.result !== 'ok') throw new Error('酷我歌单详情返回异常');
   const info = { id, name: decode(body.title || ''), img: body.pic || '', author: decode(body.uname || ''), description: decode(body.info || ''), playCount: formatCount(body.playnum), total: Number(body.total) || 0 };
-  const rows = (body.musiclist || []).map(item => kwRaw(item, body.pic));
+  const rows = (body.musiclist || []).map(item => kwRaw(item));
   return { playlist: info, ...pageTracks(rows, info.total || rows.length, offset, limit) };
 }
 async function kwSearchPlaylists(args) {
@@ -400,35 +436,66 @@ function kgQualities(audio = {}) {
   if (audio.filesize_high && audio.filesize_high !== '0') output.flac24bit = { hash: audio.hash_high };
   return output;
 }
-function kgRaw(item) {
+function kgCover(url) {
+  const value = String(url || '').trim();
+  if (!value) return '';
+  return value.replace('{size}', '480');
+}
+function kgRaw(item, fallbackItem) {
   const audio = item.audio_info || {}, album = item.album_info || {};
+  const rawCover = album.sizable_cover
+    || item.trans_param?.union_cover
+    || fallbackItem?.trans_param?.union_cover
+    || fallbackItem?.sizable_cover
+    || (Array.isArray(fallbackItem?.authors) && fallbackItem.authors[0]?.avatar)
+    || '';
   return {
     name: item.songname || item.ori_audio_name || '', singer: decode(item.author_name || '').replace(/、/g, '、'), source: 'kg',
     songmid: String(audio.audio_id || ''), hash: audio.hash || '', albumName: album.album_name || '', albumId: String(album.album_id || ''),
     interval: mmss(Math.round((Number(audio.timelength) || 0) / 1000)),
-    img: (album.sizable_cover || '').replace('{size}', '480'), _types: kgQualities(audio),
+    img: kgCover(rawCover), _types: kgQualities(audio),
   };
 }
 function kgFallback(item) {
   const filename = String(item.filename || ''), split = filename.indexOf(' - ');
-  const singer = split > 0 ? filename.slice(0, split) : '', name = split > 0 ? filename.slice(split + 3) : filename;
-  const audio = { hash: item.hash, audio_id: item.audio_id, filesize: item.filesize, filesize_320: item['320filesize'], hash_320: item['320hash'], filesize_flac: item.sqfilesize, hash_flac: item.sqhash, filesize_high: item.filesize_high, hash_high: item.hash_high, timelength: (Number(item.duration) || 0) * 1000 };
-  return { name, singer, source: 'kg', songmid: String(item.audio_id || ''), hash: item.hash || '', albumName: item.album_name || '', albumId: String(item.album_id || ''), interval: mmss(Number(item.duration) || 0), img: '', _types: kgQualities(audio) };
+  const singer = decode(item.singername || (split > 0 ? filename.slice(0, split) : '')).replace(/、/g, '、');
+  const name = decode(item.songname || (split > 0 ? filename.slice(split + 3) : filename));
+  const audio = {
+    hash: item.hash, audio_id: item.audio_id, filesize: item.filesize,
+    filesize_320: item['320filesize'] || item.filesize_320, hash_320: item['320hash'] || item.hash_320,
+    filesize_flac: item.sqfilesize || item.filesize_flac, hash_flac: item.sqhash || item.hash_flac,
+    filesize_high: item.filesize_high, hash_high: item.hash_high, timelength: (Number(item.duration) || 0) * 1000,
+  };
+  const rawCover = item.trans_param?.union_cover || item.sizable_cover || (Array.isArray(item.authors) && item.authors[0]?.avatar) || '';
+  return { name, singer, source: 'kg', songmid: String(item.audio_id || ''), hash: item.hash || '', albumName: item.album_name || '', albumId: String(item.album_id || ''), interval: mmss(Number(item.duration) || 0), img: kgCover(rawCover), _types: kgQualities(audio) };
 }
 async function kgAudio(items) {
-  const hashes = items.filter(item => item.hash).map(item => ({ hash: item.hash }));
-  if (!hashes.length) return items.map(kgFallback);
+  const valid = items.filter(item => item && item.hash);
+  if (!valid.length) return items.map(kgFallback);
   const output = [];
-  for (let index = 0; index < hashes.length; index += 100) {
-    const payload = { area_code: '1', show_privilege: 1, show_album_info: '1', is_publish: '', appid: 1005, clientver: 11451, mid: '1', dfid: '-', clienttime: Date.now(), key: 'OIlwieks28dk2k092lksi2UIkp', fields: 'album_info,author_name,audio_info,ori_audio_name,base,songname,classification', data: hashes.slice(index, index + 100) };
+  for (let index = 0; index < valid.length; index += 100) {
+    const batch = valid.slice(index, index + 100);
+    const payload = { area_code: '1', show_privilege: 1, show_album_info: '1', is_publish: '', appid: 1005, clientver: 11451, mid: '1', dfid: '-', clienttime: Date.now(), key: 'OIlwieks28dk2k092lksi2UIkp', fields: 'album_info,author_name,audio_info,ori_audio_name,base,songname,classification,trans_param', data: batch.map(item => ({ hash: item.hash })) };
     try {
       const body = await postJSON('http://gateway.kugou.com/v3/album_audio/audio', payload, { 'KG-THash': '13a3164', 'KG-RC': '1', 'KG-Fake': '0', 'KG-RF': '00869891', 'User-Agent': 'Android712-AndroidPhone-11451-376-0-FeeCacheUpdate-wifi', 'x-router': 'kmr.service.kugou.com' });
-      if (body.status === 1 && Array.isArray(body.data)) output.push(...body.data.flat().map(kgRaw));
+      if (body.status === 1 && Array.isArray(body.data)) {
+        for (let i = 0; i < batch.length; i++) {
+          const entry = body.data[i];
+          const matched = Array.isArray(entry) ? entry[0] : entry;
+          if (matched && matched.audio_info && matched.audio_info.audio_id) {
+            output.push(kgRaw(matched, batch[i]));
+          } else {
+            output.push(kgFallback(batch[i]));
+          }
+        }
+        continue;
+      }
     } catch {
       // Fall through to the raw special fields below.
     }
+    output.push(...batch.map(kgFallback));
   }
-  return output.length ? output : items.map(kgFallback);
+  return output;
 }
 function kgArray(html, prefix) {
   const start = html.indexOf(prefix);
@@ -506,13 +573,23 @@ function mgQualities(formats) {
   }
   return output;
 }
+function mgImage(url) {
+  const value = String(url || '').trim();
+  if (!value) return '';
+  if (/^https?:\/\//i.test(value)) return value;
+  if (value.startsWith('//')) return `https:${value}`;
+  return `https://d.musicapp.migu.cn${value.startsWith('/') ? '' : '/'}${value}`;
+}
 function mgRaw(item) {
+  const rawImg = (item.albumImgs || []).length
+    ? (item.albumImgs[item.albumImgs.length - 1]?.img || item.albumImgs[0]?.img || '')
+    : (item.img3 || item.img2 || item.img1 || '');
   return {
     name: item.songName || item.name || '', singer: (item.singerList || item.artists || []).map(artist => artist.name).filter(Boolean).join('、'),
     source: 'mg', songmid: String(item.songId || ''), copyrightId: String(item.copyrightId || ''),
     albumName: item.album || '', albumId: String(item.albumId || ''),
     interval: /^\d\d:\d\d$/.test(String(item.length || '')) ? item.length : mmss(Number(item.duration) || 0),
-    img: (item.albumImgs || []).length ? item.albumImgs[0].img : (item.img3 || item.img2 || item.img1 || ''),
+    img: mgImage(rawImg),
     lrcUrl: item.lrcUrl || '', mrcUrl: item.mrcUrl || '', trcUrl: item.trcUrl || '',
     _types: mgQualities(item.newRateFormats || item.audioFormats),
   };
@@ -586,7 +663,7 @@ async function mgPlaylistDetail(args) {
   ]);
   if (info.code !== '000000' || songs.code !== '000000') throw new Error('咪咕歌单详情返回异常');
   const data = info.data || {};
-  const playlist = { id, name: data.title || '', img: ((data.imgItem || {}).img) || '', author: data.ownerName || '', description: data.summary || '', playCount: formatCount(((data.opNumItem || {}).playNum) || 0), total: Number((songs.data || {}).totalCount) || 0 };
+  const playlist = { id, name: data.title || '', img: mgImage(((data.imgItem || {}).img) || ''), author: data.ownerName || '', description: data.summary || '', playCount: formatCount(((data.opNumItem || {}).playNum) || 0), total: Number((songs.data || {}).totalCount) || 0 };
   const rows = ((songs.data || {}).songList || []).map(mgRaw);
   return { playlist, ...pageTracks(rows, playlist.total || rows.length, offset, limit) };
 }
@@ -612,18 +689,38 @@ async function mgHotSearch() {
 // 歌曲搜索（保持既有五渠道行为）
 // ---------------------------------------------------------------------------
 async function wy(query, offset, limit) {
-  const path = '/api/search/song/list/page', params = { keyword: query, needCorrect: '1', channel: 'typing', offset, scene: 'normal', total: offset === 0, limit };
-  const bodyText = JSON.stringify(params), digest = host.crypto.md5(`nobody${path}use${bodyText}md5forencrypt`);
-  const encrypted = host.crypto.aesEcbEncrypt('e82ckenh8dichen8', `${path}-36cd479b6b5-${bodyText}-36cd479b6b5-${digest}`);
-  const body = await json('https://interface.music.163.com/eapi/batch', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://music.163.com' }, body: `params=${encrypted.toUpperCase()}` });
-  if (body.code !== 200 || !body.data || !Array.isArray(body.data.resources)) throw new Error(`网易云搜索失败：${String(body.code ?? '响应格式无效')}`);
-  const songs = body.data.resources.map(row => row.baseInfo?.simpleSongData).filter(Boolean);
+  let body = null;
+  let lastError = null;
+  try {
+    const path = '/api/cloudsearch/pc', params = { s: query, type: 1, limit, offset, total: offset === 0 };
+    const bodyText = JSON.stringify(params), digest = host.crypto.md5(`nobody${path}use${bodyText}md5forencrypt`);
+    const encrypted = host.crypto.aesEcbEncrypt('e82ckenh8dichen8', `${path}-36cd479b6b5-${bodyText}-36cd479b6b5-${digest}`);
+    const res = await json('https://interface.music.163.com/eapi/cloudsearch/pc', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://music.163.com', Referer: 'https://music.163.com/', 'User-Agent': 'NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)' },
+      body: `params=${encrypted.toUpperCase()}`,
+    });
+    if (res && res.code === 200 && res.result) body = res;
+    else lastError = new Error(`网易云搜索失败：${String(res?.code ?? '响应格式无效')}`);
+  } catch (err) {
+    lastError = err;
+  }
+  if (!body) {
+    const res = await json('https://music.163.com/api/cloudsearch/pc', {
+      method: 'POST',
+      headers: { ...WY_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': webUA },
+      body: `s=${e(query)}&type=1&limit=${limit}&offset=${offset}&total=${offset === 0 ? 'true' : 'false'}`,
+    });
+    if (res && res.code === 200 && res.result) body = res;
+    else throw lastError || new Error(`网易云搜索失败：${String(res?.code ?? '响应格式无效')}`);
+  }
+  const songs = Array.isArray(body.result.songs) ? body.result.songs : [];
   const rows = songs.map(song => ({
     name: song.name, singer: (song.ar || []).map(artist => artist.name).join('、'), source: 'wy', songmid: String(song.id),
-    albumName: song.al?.name, albumId: song.al?.id, img: song.al?.picUrl, interval: mmss(song.dt / 1000),
+    albumName: song.al?.name, albumId: song.al?.id, img: String(song.al?.picUrl || '').replace(/^http:\/\//, 'https://'), interval: mmss(song.dt / 1000),
     _types: types([['128k', song.l], ['320k', song.h], ['flac', song.sq], ['flac24bit', song.hr]]),
   }));
-  return result(rows, body.data.totalCount, offset, limit);
+  return result(rows, body.result.songCount ?? rows.length, offset, limit);
 }
 function qqSign(text) {
   const hash = host.crypto.sha1(text), pick = indexes => indexes.map(index => hash[index]).join('');
@@ -692,23 +789,133 @@ async function search(args) {
   return reader(query, offset, limit);
 }
 
+async function wyHotSearch() {
+  const body = await json('https://music.163.com/api/search/hot?type=1111', { headers: { Referer: 'https://music.163.com/' } });
+  const words = ((body.result || {}).hots || []).map(item => item.first).filter(Boolean).slice(0, 20);
+  return { words };
+}
+async function kgHotSearch() {
+  const body = await json('http://msearchcdn.kugou.com/api/v3/search/hot?format=json&plat=0&count=20');
+  const words = ((body.data || {}).info || []).map(item => item.keyword).filter(Boolean).slice(0, 20);
+  return { words };
+}
+
+async function txLyrics(info) {
+  const mid = String(info.songmid || '').trim();
+  if (!mid) return { lrc: '' };
+  try {
+    const payload = {
+      comm: { ct: '19', cv: '1859', uin: '0' },
+      req: {
+        method: 'GetPlayLyricInfo',
+        module: 'music.musichallSong.PlayLyricInfo',
+        param: { songMID: mid, trans: 1, roma: 0, crypt: 0, lrc_t: 0, qrc: 0 },
+      },
+    };
+    const body = await postJSON('https://u.y.qq.com/cgi-bin/musicu.fcg', payload, { Referer: 'https://y.qq.com/' });
+    const data = (body.req || {}).data || {};
+    const lrc = cleanLrc(base64UTF8(data.lyric));
+    if (lrc) return { lrc, translation: cleanTranslation(base64UTF8(data.trans)) };
+  } catch { /* Fall back to legacy fcg_query_lyric_new endpoint below. */ }
+  try {
+    const body = await json(`https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${e(mid)}&g_tk=5381&format=json&inCharset=utf8&outCharset=utf-8&nobase64=1`, { headers: { Referer: 'https://y.qq.com/' } });
+    const lrc = cleanLrc(body.lyric || '');
+    if (lrc) return { lrc, translation: cleanTranslation(body.trans || '') };
+  } catch { /* Ignore and let upper fallback layers try. */ }
+  return { lrc: '' };
+}
+
+function kwParseLines(rawList) {
+  const lines = [];
+  for (const row of rawList || []) {
+    const sec = Number(row.time);
+    if (!Number.isFinite(sec)) continue;
+    const start = Math.max(0, sec * 1000);
+    const lineText = decode(row.lineLyric).trim();
+    if (lines.length && Math.abs(lines[lines.length - 1].start - start) < 10 && !lines[lines.length - 1].translation && lineText && lineText !== '//') {
+      lines[lines.length - 1].translation = lineText;
+    } else {
+      lines.push({ start, text: lineText, translation: '' });
+    }
+  }
+  return lines;
+}
+
+async function kwLyrics(info) {
+  const id = String(info.songmid || '').trim();
+  if (!id) return { lrc: '' };
+  try {
+    const body = await json(`https://kuwo.cn/openapi/v1/www/lyric/getlyric?musicId=${e(id)}`, { headers: { Referer: 'https://kuwo.cn/' } });
+    const lines = kwParseLines(body.data?.lrclist);
+    if (lines.length) return { lines };
+  } catch { /* Fall back to mobile endpoint below. */ }
+  try {
+    const body = await json(`https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${e(id)}`);
+    const lines = kwParseLines(body.data?.lrclist);
+    if (lines.length) return { lines };
+  } catch { /* Ignore and let upper fallback layers try. */ }
+  return { lrc: '' };
+}
+
+async function kgLyrics(info) {
+  const types = info._types || {};
+  const hash = String(info.hash || types['128k']?.hash || types['320k']?.hash || types.flac?.hash || types.flac24bit?.hash || '').trim();
+  const duration = Math.max(0, Math.round(intervalSeconds(info.interval) * 1000));
+  const keyword = [info.singer, info.name].filter(Boolean).join(' - ').trim();
+  let candidates = [];
+  if (hash) {
+    try {
+      const body = await json(`https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=${duration}&hash=${e(hash)}`);
+      candidates = body.candidates || [];
+    } catch { /* Retry with keyword below. */ }
+  }
+  if (!candidates.length && keyword) {
+    try {
+      const body = await json(`https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=${e(keyword)}&duration=${duration}&hash=`);
+      candidates = body.candidates || [];
+    } catch { /* Ignore and let upper fallback layers try. */ }
+  }
+  const top = candidates.find(item => item.id && item.accesskey);
+  if (!top) return { lrc: '' };
+  try {
+    const body = await json(`https://lyrics.kugou.com/download?ver=1&client=pc&id=${e(top.id)}&accesskey=${e(top.accesskey)}&fmt=lrc&charset=utf8`);
+    const lrc = cleanLrc(base64UTF8(body.content));
+    if (lrc) return { lrc };
+  } catch { /* Ignore and let upper fallback layers try. */ }
+  return { lrc: '' };
+}
+
+async function mgLyrics(info) {
+  let lrcUrl = String(info.lrcUrl || '').trim();
+  let trcUrl = String(info.trcUrl || '').trim();
+  if (!lrcUrl && info.songmid) {
+    try {
+      const refreshed = await mgResources([String(info.songmid)]);
+      if (refreshed.length) {
+        lrcUrl = String(refreshed[0].lrcUrl || '').trim();
+        trcUrl = trcUrl || String(refreshed[0].trcUrl || '').trim();
+      }
+    } catch { /* Ignore lookup error. */ }
+  }
+  if (!lrcUrl) return { lrc: '' };
+  const lrc = cleanLrc(await text(lrcUrl));
+  let translation = '';
+  if (trcUrl) {
+    try { translation = cleanTranslation(await text(trcUrl)); } catch { /* Translation is optional. */ }
+  }
+  return { lrc, translation };
+}
+
 async function lyrics(args, info) {
   if (args.channel === 'wy') {
+    if (!info.songmid) return { lrc: '' };
     const body = await json(`https://music.163.com/api/song/lyric?id=${e(info.songmid)}&lv=1&tv=-1`);
-    return { lrc: body.lrc?.lyric || '', translation: body.tlyric?.lyric || '' };
+    return { lrc: cleanLrc(body.lrc?.lyric || ''), translation: cleanTranslation(body.tlyric?.lyric || '') };
   }
-  if (args.channel === 'kw') {
-    const body = await json(`https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId=${e(info.songmid)}`);
-    return { lines: (body.data?.lrclist || []).map(line => ({ start: Number(line.time) * 1000, text: decode(line.lineLyric) })) };
-  }
-  if (args.channel === 'mg' && info.lrcUrl) {
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
-    try {
-      const response = await fetch(info.lrcUrl, { signal: controller.signal });
-      if (!response.ok) throw new Error('歌词加载失败');
-      return { lrc: await response.text() };
-    } finally { clearTimeout(timer); }
-  }
+  if (args.channel === 'tx') return txLyrics(info);
+  if (args.channel === 'kw') return kwLyrics(info);
+  if (args.channel === 'kg') return kgLyrics(info);
+  if (args.channel === 'mg') return mgLyrics(info);
   return { lrc: '' };
 }
 
@@ -717,9 +924,9 @@ async function lyrics(args, info) {
 // ---------------------------------------------------------------------------
 const handlers = {
   kw: { boards: kwBoards, boardTracks: kwBoardTracks, tags: kwTags, playlists: kwPlaylists, playlistDetail: kwPlaylistDetail, searchPlaylists: kwSearchPlaylists, hotSearch: kwHotSearch },
-  wy: { boards: wyBoards, boardTracks: wyBoardTracks, tags: wyTags, playlists: wyPlaylists, playlistDetail: wyPlaylistDetail, searchPlaylists: wySearchPlaylists, hotSearch: async () => ({ words: [] }) },
+  wy: { boards: wyBoards, boardTracks: wyBoardTracks, tags: wyTags, playlists: wyPlaylists, playlistDetail: wyPlaylistDetail, searchPlaylists: wySearchPlaylists, hotSearch: wyHotSearch },
   tx: { boards: txBoards, boardTracks: txBoardTracks, tags: txTags, playlists: txPlaylists, playlistDetail: txPlaylistDetail, searchPlaylists: txSearchPlaylists, hotSearch: txHotSearch },
-  kg: { boards: kgBoards, boardTracks: kgBoardTracks, tags: kgTags, playlists: kgPlaylists, playlistDetail: kgPlaylistDetail, searchPlaylists: kgSearchPlaylists, hotSearch: async () => ({ words: [] }) },
+  kg: { boards: kgBoards, boardTracks: kgBoardTracks, tags: kgTags, playlists: kgPlaylists, playlistDetail: kgPlaylistDetail, searchPlaylists: kgSearchPlaylists, hotSearch: kgHotSearch },
   mg: { boards: mgBoards, boardTracks: mgBoardTracks, tags: mgTags, playlists: mgPlaylists, playlistDetail: mgPlaylistDetail, searchPlaylists: mgSearchPlaylists, hotSearch: mgHotSearch },
 };
 function handler(channel) {
